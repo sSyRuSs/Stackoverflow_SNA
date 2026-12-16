@@ -1,0 +1,16 @@
+services:
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: github-repo-topic-sna:local
+    init: true
+    ports:
+      - "127.0.0.1:${APP_PORT:-8502}:8502"
+    volumes:
+      - type: bind
+        source: ./data/docker-input
+        target: /input
+        read_only: true
+        bind:
+          create_host_path: false

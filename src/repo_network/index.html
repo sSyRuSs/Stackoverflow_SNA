@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Đồ thị câu hỏi tương tác</title>
+  <link rel="stylesheet" href="network.css">
+  <script src="network.js" defer></script>
+</head>
+<body>
+  <header class="workspace-bar">
+    <strong id="origin-name"></strong>
+    <nav aria-label="Chế độ xem đồ thị">
+      <button id="all" aria-pressed="true">Đồ thị</button>
+      <button id="older" aria-pressed="false">Câu hỏi cũ hơn</button>
+      <button id="newer" aria-pressed="false">Câu hỏi mới hơn</button>
+      <button id="table" aria-pressed="false">Danh sách</button>
+      <button id="filter-toggle" aria-expanded="false" aria-controls="filters">Bộ lọc</button>
+      <button id="copy-link">Sao chép liên kết</button>
+    </nav>
+  </header>
+  <label id="share-link" hidden>Liên kết điểm xuất phát <input id="share-url" readonly></label>
+  <form id="filters" hidden>
+    <label>Từ khóa <input id="keyword" type="search" placeholder="Tên topic hoặc repository"></label>
+    <label id="year-from-wrap">Từ năm <select id="year-from"></select></label>
+    <label id="year-to-wrap">Đến năm <select id="year-to"></select></label>
+    <button type="submit">Áp dụng</button>
+    <button type="reset">Xóa lọc</button>
+  </form>
+  <div class="workspace">
+  <aside class="results" aria-label="Câu hỏi trong đồ thị">
+    <h2 id="result-count" aria-live="polite"></h2>
+    <div id="results"></div>
+  </aside>
+  <section class="map" aria-label="Đồ thị câu hỏi tương tác">
+    <div class="toolbar" aria-label="Điều khiển đồ thị">
+      <button type="button" id="zoom-in" aria-label="Phóng to">+</button>
+      <button type="button" id="zoom-out" aria-label="Thu nhỏ">−</button>
+      <button type="button" id="reset">Vừa khung</button>
+      <button type="button" id="replay">Phát lại bố cục</button>
+    </div>
+    <svg id="network" viewBox="0 0 1000 700" aria-label="Mạng câu hỏi" role="group">
+      <g id="view">
+        <g id="edge-layer"></g>
+        <path id="route"></path>
+        <g id="nodes"></g>
+      </g>
+    </svg>
+    <div id="edge-tooltip" role="tooltip" hidden></div>
+    <div class="view-footer">
+      <details><summary>Cách đọc</summary><p id="how-to-read">Mỗi nút là một topic (kích thước theo số lượng repository, hình thoi là topic tâm). Cạnh đại diện cho tập các repository gắn chung 2 topic (lọc thưa k-NN top 5, trọng số Jaccard). Rê chuột hoặc bấm trực tiếp vào cạnh để xem danh sách repository chung.</p></details>
+      <label>Màu theo <select id="color-mode"><option value="community">Cộng đồng</option><option value="year">Năm tạo</option></select></label>
+    </div>
+    <div id="legend" aria-label="Chú giải màu"></div>
+  </section>
+  <section id="table-view" hidden aria-label="Danh sách trong đồ thị">
+    <table><thead><tr id="table-head"><th>Topic</th><th>Cộng đồng</th><th>Số repo</th><th>Tương đồng</th></tr></thead><tbody id="table-body"></tbody></table>
+  </section>
+  <aside id="detail" aria-label="Chi tiết câu hỏi" aria-live="polite"></aside>
+  </div>
+</body>
+</html>

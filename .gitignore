@@ -1,0 +1,35 @@
+# Secrets & environment
+.env
+.env.*
+.venv/
+venv/
+
+# Python & test caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Local databases & generated data artifacts (keep stackoverflow.db ~10MB for reproducibility)
+data/*.db
+!data/stackoverflow.db
+data/*.db-shm
+data/*.db-wal
+data/processed/
+data/analysis/
+data/exports/
+data/demo/
+data/docker-input/
+data/cleaning_refresh/
+data/before_cleaning_20261114/
+
+# OS, IDE & tooling artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+graphify-out/

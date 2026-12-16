@@ -1,0 +1,24 @@
+# Python caches and virtual environments
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local credentials and environment
+.env
+.env.*
+!.env.example
+
+# Local databases and generated analysis data are mounted at runtime.
+data/
+
+# Version control and editor files
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Documentation and tests are not needed in the runtime image
+README.md
+REPORT_OUTLINE.md
+tests/
