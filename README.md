@@ -6,7 +6,7 @@
 
 ## Giao diện Streamlit (2 chế độ xem)
 
-Từ thư mục `github_repo_topic_sna/`, chạy ứng dụng Streamlit:
+Từ thư mục `stackoverflow_question_tag_sna/`, chạy ứng dụng Streamlit:
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.port 8502
