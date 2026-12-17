@@ -44,57 +44,62 @@ def evaluate_projection_q_bip(edges, topic_communities, question_communities):
 
 
 def load_attr_bimodgnn_bundle(analysis_dir, expected_source=None):
-    """Load saved Attr-BiModGNN v2 Colab artifacts from analysis/attr_bimodgnn/."""
+    """Load saved Attr-BiModGNN v2 artifacts (Stack Overflow or Hugging Face) from analysis/attr_bimodgnn/."""
     root = Path(analysis_dir) / "attr_bimodgnn"
-    res_file = root / "hf_attr_bimodgnn_demo_results.json"
-    cmp_file = root / "hf_baseline_comparison.csv"
-    cls_file = root / "hf_co_clusters_summary.csv"
-    ckpt_file = root / "hf_attr_bimodgnn_final.pt"
-    if not (res_file.exists() and cls_file.exists()):
-        return None
-    results = json.loads(res_file.read_text(encoding="utf-8"))
-    bundle_source = results.get("dataset_source", "huggingface_api")
-    if expected_source and bundle_source != expected_source:
-        return None
-    comparison = pd.read_csv(cmp_file) if cmp_file.exists() else pd.DataFrame()
-    clusters = pd.read_csv(cls_file)
-    return {
-        "results": results,
-        "comparison": comparison,
-        "clusters": clusters,
-        "checkpoint_exists": ckpt_file.exists(),
-        "checkpoint_path": str(ckpt_file),
-    }
+    candidates = [
+        ("so_attr_bimodgnn_results.json", "so_baseline_comparison.csv", "so_co_clusters_summary.csv", "so_attr_bimodgnn_final.pt", "so_block_matrix.csv"),
+        ("hf_attr_bimodgnn_demo_results.json", "hf_baseline_comparison.csv", "hf_co_clusters_summary.csv", "hf_attr_bimodgnn_final.pt", "hf_block_matrix.csv"),
+    ]
+    for res_name, cmp_name, cls_name, ckpt_name, blk_name in candidates:
+        res_file, cls_file = root / res_name, root / cls_name
+        if not (res_file.exists() and cls_file.exists()):
+            continue
+        results = json.loads(res_file.read_text(encoding="utf-8"))
+        bundle_source = results.get("dataset_source", "huggingface_api")
+        if expected_source and bundle_source != expected_source:
+            continue
+        cmp_file, ckpt_file, blk_file = root / cmp_name, root / ckpt_name, root / blk_name
+        return {
+            "results": results,
+            "comparison": pd.read_csv(cmp_file) if cmp_file.exists() else pd.DataFrame(),
+            "clusters": pd.read_csv(cls_file),
+            "block_matrix": pd.read_csv(blk_file, index_col=0) if blk_file.exists() else pd.DataFrame(),
+            "checkpoint_exists": ckpt_file.exists(),
+            "checkpoint_path": str(ckpt_file),
+        }
+    return None
 
 
-def predict_cold_start_preview(model_name, pipeline_or_desc, clusters_df):
-    """Lightweight keyword-overlap co-cluster matcher when PyTorch/MiniLM is not installed.
+def predict_cold_start_preview(title_or_name, hint_or_desc, clusters_df):
+    """Lightweight keyword-overlap co-cluster matcher for instant Cold-Start preview without loading MiniLM in Streamlit.
 
-    shortcut: lexical token match against Top Tags/Models of each cluster; upgrade to
-    AttrBiModGNNv2.predict_cold_start_u() once torch + sentence-transformers are installed.
+    shortcut: lexical token match against Top Tags/Questions of each cluster; upgrade to
+    full neural MiniLM + AttrBiModGNNv2.predict_cold_start_u() when GPU inference is enabled in-app.
     """
-    raw = f"{model_name} {pipeline_or_desc}".lower()
+    raw = f"{title_or_name} {hint_or_desc}".lower()
     tokens = {tok for tok in raw.replace("/", " ").replace("-", " ").replace("_", " ").replace(":", " ").replace("|", " ").split() if len(tok) >= 2}
+    count_col = "Questions" if "Questions" in clusters_df.columns else "Models"
+    entity_col = "Top Questions" if "Top Questions" in clusters_df.columns else "Top Models"
     scored = []
-    for row in clusters_df.itertuples(index=False):
-        tag_str = str(getattr(row, "Top_Tags", getattr(row, "_3", ""))).lower()
-        mod_str = str(getattr(row, "Top_Models", getattr(row, "_4", ""))).lower()
+    for _, row in clusters_df.iterrows():
+        tag_str = str(row.get("Top Tags", "")).lower()
+        ent_str = str(row.get(entity_col, "")).lower()
         tag_tokens = {t.strip() for t in tag_str.split(",") if t.strip()}
         split_tokens = {w for t in tag_tokens for w in t.replace("-", " ").split() if len(w) >= 2}
-        mod_tokens = {w for w in mod_str.replace("/", " ").replace("-", " ").replace(",", " ").split() if len(w) >= 2}
+        ent_tokens = {w for w in ent_str.replace("/", " ").replace("-", " ").replace(",", " ").split() if len(w) >= 2}
         exact_hits = sum(2.5 for t in tag_tokens if t in raw)
-        part_hits = len(tokens & split_tokens) * 1.2 + len(tokens & mod_tokens) * 0.5
+        part_hits = len(tokens & split_tokens) * 1.2 + len(tokens & ent_tokens) * 0.5
         score = exact_hits + part_hits
-        scored.append((score, int(row.Cluster), int(row.Models), tag_str))
+        scored.append((score, int(row["Cluster"]), int(row.get(count_col, 0)), tag_str))
     scored.sort(key=lambda item: (-item[0], -item[2]))
     total = sum(s for s, _, _, _ in scored[:4]) or 1.0
     out = []
-    for s, cid, n_mod, tags_s in scored[:3]:
+    for s, cid, n_cnt, tags_s in scored[:3]:
         out.append({
             "Cluster": cid,
             "Score": round(s, 2),
             "Confidence": round(s / total, 3) if s > 0 else 0.0,
-            "Models": n_mod,
+            count_col: n_cnt,
             "Top Tags": tags_s,
         })
     return pd.DataFrame(out)

@@ -23,6 +23,7 @@ from src.attr_bimodgnn import (
     load_attr_bimodgnn_bundle,
     predict_cold_start_preview,
 )
+from src.bipartite_sna import recommend_tags_live
 
 st.set_page_config(page_title="Stack Overflow Question–Tag SNA Explorer", page_icon="🕸️", layout="wide",
                    initial_sidebar_state="auto")
@@ -419,6 +420,23 @@ def load_full_bipartite_layout(path):
 
 
 @st.cache_data
+def load_bipartite_bundle(base):
+    a_dir = Path(base) / "analysis"
+    s_path = a_dir / "bipartite_summary.json"
+    if not s_path.exists():
+        return None
+    read_opt = lambda name: pd.read_csv(a_dir / name) if (a_dir / name).exists() else pd.DataFrame()
+    return {
+        "summary": json.loads(s_path.read_text(encoding="utf-8")),
+        "tag_metrics": read_opt("bipartite_tag_metrics.csv"),
+        "cocluster_cmp": read_opt("bipartite_cocluster_comparison.csv"),
+        "coclusters": read_opt("bipartite_coclusters.csv"),
+        "lp_eval": read_opt("bipartite_lp_eval.csv"),
+        "lp_examples": read_opt("bipartite_lp_examples.csv"),
+    }
+
+
+@st.cache_data
 def load_full_bipartite_edges(edges_path, layout_path):
     df = load_full_bipartite_layout(layout_path)
     ep = Path(edges_path)
@@ -691,15 +709,19 @@ st.sidebar.markdown("## Stack Overflow SNA")
 st.sidebar.caption("Phân tích mạng lưới câu hỏi & tag")
 page = st.sidebar.radio(
     "Chế độ xem",
-    ["Khám phá câu hỏi", "Phân tích topic"],
-    format_func={"Khám phá câu hỏi": "Khám phá câu hỏi", "Phân tích topic": "Phân tích mạng Tag"}.get,
+    ["Khám phá câu hỏi", "Phân tích topic", "Mạng hai phía"],
+    format_func={
+        "Khám phá câu hỏi": "Khám phá câu hỏi",
+        "Phân tích topic": "Phân tích mạng Tag",
+        "Mạng hai phía": "Phân tích mạng hai phía",
+    }.get,
     key="dashboard_page",
 )
-st.sidebar.caption(
-    "Bản đồ câu hỏi tương tác & xếp hạng."
-    if page == "Khám phá câu hỏi"
-    else "Cộng đồng, độ trung tâm, ảnh hưởng, dự đoán & tiến hóa."
-)
+st.sidebar.caption({
+    "Khám phá câu hỏi": "Bản đồ câu hỏi tương tác & xếp hạng.",
+    "Phân tích topic": "Mạng 1 phía Tag–Tag: cộng đồng, độ trung tâm, ảnh hưởng, dự đoán & tiến hóa.",
+    "Mạng hai phía": "Mạng 2 phía Câu hỏi ↔ Tag: độ đo 2 phía, WebGL 33k nút, đồng cộng đồng Q_bip & Auto-Tagging.",
+}[page])
 default_base = os.environ.get("SNA_ANALYSIS_DIR", str(ROOT / "data"))
 
 if page == "Khám phá câu hỏi":
@@ -728,6 +750,246 @@ if page == "Khám phá câu hỏi":
                 filtered_repos, edges, hubs, ranking, repo_communities, selected_name, source,
                 default_topic=st.session_state.get("explorer_resolved_topic") or st.session_state.get("explorer_topic") or None,
             )
+    st.stop()
+
+if page == "Mạng hai phía":
+    st.title("Phân tích Mạng hai phía (Question ↔ Tag)")
+    with st.sidebar.expander("Nguồn dữ liệu"):
+        base_bip = st.text_input("Thư mục dữ liệu", value=default_base, key="bip_base_dir")
+        if st.button("Đọc lại kết quả 2 phía", key="bip_reload_btn"):
+            st.cache_data.clear()
+            st.rerun()
+    try:
+        repos_b, edges_b, _, _, _, _, manifest_b = load_data(base_bip)
+    except (FileNotFoundError, ValueError, KeyError) as e:
+        st.error(f"Không tìm thấy dữ liệu đã xử lý: {e}")
+        st.stop()
+    v_b = ui_vocab(manifest_b.get("source", "stackoverflow_api"))
+    bip = load_bipartite_bundle(base_bip)
+    if bip is None:
+        st.info("Chưa có dữ liệu phân tích mạng hai phía. Hãy chạy `python -m src.bipartite_sna --processed data/processed --out data/analysis`.")
+        st.stop()
+    bs = bip["summary"]
+    bm1, bm2, bm3, bm4 = st.columns(4)
+    bm1.metric("Tổng nút 2 phía", f"{bs['total_nodes']:,}")
+    bm2.metric("Mật độ 2 phía D_bip", f"{bs['bipartite_density']:.6f}")
+    bm3.metric("Thành phần khổng lồ", f"{bs['giant_component_pct']:.2f}%", delta=f"{bs['connected_components']} cụm liên thông", delta_color="off")
+    bm4.metric("4-Cycle Redundancy", f"{bs['mean_question_redundancy_sampled']:.3f}", delta=f"Tag top-150: {bs['mean_tag_redundancy_top150']:.3f}", delta_color="off")
+    st.caption(
+        f"Phân tích trực tiếp trên ma trận liên thuộc $M \\in \\{{0,1\\}}^{{|Q|\\times|T|}}$: "
+        f"**2 tập nút** = `{bs['num_questions']:,}` {v_b['entity']} + `{bs['num_tags']:,}` {v_b['tag']} · "
+        f"**Cạnh** = `{bs['num_edges']:,}` liên kết gắn tag."
+    )
+    b_tabs = st.tabs(["Tổng quan & Độ đo 2 phía", "Bản đồ toàn mạng (WebGL)", "Đồng cộng đồng (Q_bip)", "Dự đoán & Gợi ý Tag"])
+    with b_tabs[0]:
+        st.markdown(
+            f"- **Bậc trung bình:** `{bs['avg_tags_per_question']}` {v_b['tag']}/{v_b['entity']} · `{bs['avg_questions_per_tag']}` {v_b['entity']}/{v_b['tag']}\n"
+            f"- **Công thức 2 phía:** Mật độ $D_{{\\text{{bip}}}} = \\dfrac{{|E|}}{{|Q|\\cdot|T|}}$; "
+            f"Redundancy 4-chu trình (Latapy 2008) đo tỷ lệ cặp lân cận cùng chia sẻ ít nhất 1 nút khác (mạng 2 phía không có tam giác)."
+        )
+        if not bip["tag_metrics"].empty:
+            st.subheader(f"Top 30 {v_b['Tag']} theo Độ trung tâm & 4-Cycle Redundancy (2 phía)")
+            st.dataframe(
+                bip["tag_metrics"].head(30), hide_index=True, use_container_width=True,
+                column_config={
+                    "tag": v_b["Tag"],
+                    "bipartite_degree": f"Bậc 2 phía (Số {v_b['entity']})",
+                    "bipartite_centrality": st.column_config.NumberColumn("Bipartite Centrality", format="%.5f"),
+                    "redundancy_4cycle": st.column_config.NumberColumn("4-Cycle Redundancy", format="%.4f"),
+                    "hits_authority": st.column_config.NumberColumn("HITS Authority", format="%.5f"),
+                },
+            )
+    with b_tabs[1]:
+        full_layout_path = Path(base_bip) / "analysis" / "full_network_layout.csv"
+        full_bip = load_full_bipartite_layout(str(full_layout_path))
+        if full_bip.empty:
+            st.info("Chưa có file tọa độ `data/analysis/full_network_layout.csv`.")
+        else:
+            n_q_full = int((full_bip["node_type"] == "question").sum())
+            n_t_full = int((full_bip["node_type"] == "tag").sum())
+            st.subheader(f"Bản đồ toàn mạng hai phía ({len(full_bip):,} nút = {n_q_full:,} {v_b['entity']} + {n_t_full:,} {v_b['tag']} — WebGL)")
+            show_bip_edges = st.checkbox(f"Hiển thị toàn bộ {len(edges_b):,} cạnh {v_b['Entity']}–{v_b['Tag']} (WebGL)", value=False, key="bip_mode_full_edges")
+            fig_all = go.Figure()
+            if show_bip_edges:
+                ex_b, ey_b = load_full_bipartite_edges(str(Path(base_bip) / "processed" / "question_tags.csv"), str(full_layout_path))
+                if ex_b:
+                    fig_all.add_trace(go.Scattergl(
+                        x=ex_b, y=ey_b, mode="lines",
+                        line={"width": 0.35, "color": "rgba(148,163,184,0.18)"},
+                        hoverinfo="skip", name="Cạnh Question–Tag",
+                    ))
+            q_part = full_bip[full_bip["node_type"] == "question"]
+            t_part = full_bip[full_bip["node_type"] == "tag"]
+            fig_all.add_trace(go.Scattergl(
+                x=q_part["x"], y=q_part["y"], mode="markers",
+                text=[f"<b>{r.label}</b><br>Loại: Câu hỏi · C{int(r.community)} · {int(r.degree)} tag" for r in q_part.itertuples(index=False)],
+                hovertemplate="%{text}<extra></extra>",
+                marker={"size": 3.2, "color": q_part["community"], "colorscale": "Turbo", "opacity": 0.65},
+                name=f"{v_b['Entities']} ({n_q_full:,})",
+            ))
+            fig_all.add_trace(go.Scattergl(
+                x=t_part["x"], y=t_part["y"], mode="markers",
+                text=[f"<b>#{r.label}</b><br>Loại: Tag · C{int(r.community)} · {int(r.degree):,} câu hỏi" for r in t_part.itertuples(index=False)],
+                hovertemplate="%{text}<extra></extra>",
+                marker={
+                    "size": np.clip(4.0 + 1.8 * np.log1p(t_part["degree"]), 4.0, 16.0),
+                    "color": t_part["community"], "colorscale": "Turbo", "symbol": "diamond", "opacity": 0.92,
+                    "line": {"width": 0.6, "color": "#111827"},
+                },
+                name=f"{v_b['Tags']} ({n_t_full:,})",
+            ))
+            fig_all.update_layout(
+                height=640, margin=dict(l=0, r=0, t=10, b=0),
+                legend=dict(orientation="h", y=1.02, x=0),
+                xaxis=dict(visible=False), yaxis=dict(visible=False),
+            )
+            st.plotly_chart(fig_all, use_container_width=True)
+            st.caption(f"Hiển thị đủ 100% ({len(full_bip):,} nút, bố cục igraph C DrL, tô màu theo cộng đồng: chấm tròn = {v_b['entity']}, hình thoi = {v_b['tag']}).")
+            gexf_bip = Path(base_bip) / "analysis" / "bipartite_full_network.gexf"
+            if gexf_bip.exists():
+                st.download_button(
+                    f"Tải file Gephi toàn mạng 2 phía ({gexf_bip.stat().st_size / 1048576:.1f} MB)",
+                    data=gexf_bip.read_bytes(), file_name=gexf_bip.name,
+                )
+    with b_tabs[2]:
+        so_gnn = load_attr_bimodgnn(base_bip, manifest_b.get("source", "stackoverflow_api"))
+        st.subheader("Phát hiện Đồng cộng đồng 2 phía (Barber's Bipartite Modularity Q_bip)")
+        st.caption(
+            "So sánh phân cụm **đồng thời Câu hỏi & Tag** trực tiếp trên đồ thị 2 phía (**Attr-BiModGNN-v2**, **V1_fair + Centering**, **Bi-Leiden**, **BRIM**) "
+            "với phương pháp chiếu 1-mode Leiden + bỏ phiếu theo thang đo **Barber's $Q_{\\text{bip}}$**."
+        )
+        cmp_table = so_gnn["comparison"] if (so_gnn is not None and not so_gnn["comparison"].empty) else bip["cocluster_cmp"]
+        if not cmp_table.empty:
+            cc1, cc2 = st.columns([5, 6])
+            with cc1:
+                fig_qb = px.bar(
+                    cmp_table, x="method", y="q_bip_barber", text_auto=".4f",
+                    color="q_bip_barber", color_continuous_scale="Teal",
+                    labels={"method": "", "q_bip_barber": "Barber's Q_bip"},
+                    title="So sánh Barber's Q_bip: Attr-BiModGNN vs Bi-Leiden / BRIM / Chiếu 1-mode",
+                )
+                fig_qb.update_layout(coloraxis_showscale=False, yaxis_range=[0, 1.0])
+                st.plotly_chart(fig_qb, use_container_width=True)
+            with cc2:
+                st.dataframe(
+                    cmp_table, hide_index=True, use_container_width=True,
+                    column_config={
+                        "method": "Phương pháp",
+                        "q_bip_barber": st.column_config.NumberColumn("Q_bip", format="%.4f"),
+                        "q_bip_std": st.column_config.NumberColumn("±Std", format="%.4f"),
+                        "active_clusters_q": "Cụm (Q)",
+                        "active_clusters_t": "Cụm (T)",
+                        "seconds": st.column_config.NumberColumn("Giây", format="%.2f"),
+                        "uses_text": "Văn bản",
+                        "cold_start": "Cold-Start",
+                    },
+                )
+        if so_gnn is not None:
+            gr = so_gnn["results"]
+            st.divider()
+            st.subheader("Mô hình nghiên cứu Attr-BiModGNN v2 trên Stack Overflow")
+            st.caption(
+                f"Huấn luyện trực tiếp trên ma trận liên thuộc $25.162 \\times 7.833$ (`{len(gr.get('seeds', []))} seeds`, `K = {gr['k']}`, `{gr['epochs']} epochs`, `{gr.get('gpu_name', gr.get('device', 'CPU'))}`): "
+                "MiniLM 384-d khử lệch tâm + TruncatedSVD 128-d + Gated Fusion + $\\mathcal{L}_{\\text{col}}/(\\sqrt{K}-1)$ + Warm-up $\\mathcal{L}_{\\text{mi}}$."
+            )
+            gm1, gm2, gm3, gm4 = st.columns(4)
+            gm1.metric("Attr-BiModGNN-v2 Q_bip", f"{gr['q_bip_v2_mean']:.4f}", delta=f"±{gr['q_bip_v2_std']:.4f} (best {gr['q_bip_v2_best']:.4f})", delta_color="off")
+            gm2.metric("V1_fair + Centering", f"{gr['q_bip_v1_fair_center_mean']:.4f}", delta=f"±{gr['q_bip_v1_fair_center_std']:.4f} (tối giản)", delta_color="off")
+            gm3.metric("Cụm hoạt động (U / V)", f"{gr['active_clusters_u']} / {gr['active_clusters_v']}")
+            gm4.metric("Thời gian TB / seed", f"{gr['sec_per_seed_v2']:.1f}s", delta=f"VRAM: {gr.get('peak_vram_mb', 0):.0f} MB" if gr.get("peak_vram_mb", 0) > 0 else "CPU", delta_color="off")
+
+            blk = so_gnn.get("block_matrix")
+            if blk is not None and not blk.empty:
+                fig_blk = px.imshow(
+                    blk, color_continuous_scale="Teal", aspect="auto",
+                    labels={"x": "Tag Cluster (C_V)", "y": "Question Cluster (C_U)", "color": "Tỷ lệ cạnh"},
+                    title="Ma trận khối đồng cụm C_Uᵀ A C_V chuẩn hóa theo hàng (Attr-BiModGNN-v2)",
+                )
+                fig_blk.update_layout(height=420)
+                st.plotly_chart(fig_blk, use_container_width=True)
+
+            st.subheader(f"Khám phá {len(so_gnn['clusters'])} Đồng cụm Attr-BiModGNN-v2 (Câu hỏi ↔ Tag)")
+            st.dataframe(
+                so_gnn["clusters"], hide_index=True, use_container_width=True,
+                column_config={
+                    "Cluster": "Cụm", "Questions": f"Số {v_b['entity']}", "Tags": f"Số {v_b['tag']}",
+                    "Top Tags": f"Top {v_b['Tag']} trong cụm", "Top Questions": f"{v_b['Entity']} tiêu biểu",
+                },
+            )
+            with st.expander("Demo Suy luận Cold-Start (Câu hỏi mới 0 cạnh → Đồng cụm Attr-BiModGNN-v2)"):
+                cs1, cs2 = st.columns([3, 1])
+                cs_title = cs1.text_input("Tiêu đề câu hỏi mới", value="How to fix CUDA out of memory in PyTorch DataLoader with multi-GPU?", key="so_gnn_cs_title")
+                cs_pt = cs2.text_input("Tag chính gợi ý (tùy chọn)", value="pytorch", key="so_gnn_cs_pt")
+                if cs_title.strip():
+                    st.dataframe(predict_cold_start_preview(cs_title, cs_pt, so_gnn["clusters"]), hide_index=True, use_container_width=True)
+        elif not bip["coclusters"].empty:
+            st.subheader("Top 20 Đồng cụm Bi-Leiden (Câu hỏi ↔ Tag)")
+            st.dataframe(
+                bip["coclusters"], hide_index=True, use_container_width=True,
+                column_config={
+                    "cluster_id": "Cụm",
+                    "questions": f"Số {v_b['entity']}",
+                    "tags": f"Số {v_b['tag']}",
+                    "top_tags": f"Top {v_b['Tag']} trong cụm",
+                    "top_question": f"{v_b['Entity']} tiêu biểu",
+                },
+            )
+    with b_tabs[3]:
+        st.subheader(f"Dự đoán liên kết 2 phía — Gợi ý {v_b['Tag']} tự động (3-hop Auto-Tagging)")
+        st.caption(f"Che giấu 1 {v_b['tag']} trên `600` {v_b['entity']} kiểm thử (có ≥ 2 tag) và dự đoán lại bằng đường đi độ dài lẻ (3-hop) trên mạng 2 phía.")
+        if not bip["lp_eval"].empty:
+            lp1, lp2 = st.columns([5, 6])
+            with lp1:
+                fig_blp = px.bar(
+                    bip["lp_eval"], x="method", y="roc_auc", text_auto=".4f",
+                    color="roc_auc", color_continuous_scale="Teal",
+                    labels={"method": "", "roc_auc": "ROC-AUC"},
+                    title="ROC-AUC Dự đoán cạnh Câu hỏi → Tag (3-hop Bipartite)",
+                )
+                fig_blp.update_layout(coloraxis_showscale=False, yaxis_range=[0, 1.05])
+                st.plotly_chart(fig_blp, use_container_width=True)
+            with lp2:
+                st.dataframe(
+                    bip["lp_eval"][["method", "roc_auc", "recall_at_5", "recall_at_10"]],
+                    hide_index=True, use_container_width=True,
+                    column_config={
+                        "method": "Độ đo 2 phía",
+                        "roc_auc": st.column_config.NumberColumn("ROC-AUC", format="%.4f"),
+                        "recall_at_5": st.column_config.NumberColumn("Recall@5", format="%.2%"),
+                        "recall_at_10": st.column_config.NumberColumn("Recall@10", format="%.2%"),
+                    },
+                )
+        if not bip["lp_examples"].empty:
+            with st.expander("Xem 30 mẫu kiểm thử che giấu 1 tag (Auto-Tagging Holdout)"):
+                st.dataframe(
+                    bip["lp_examples"], hide_index=True, use_container_width=True,
+                    column_config={
+                        "question_id": "ID", "title": v_b["Entity"], "known_tags": "Tag giữ lại",
+                        "hidden_tag": "Tag bị ẩn", "top5_predicted": "Top 5 dự đoán (3-hop RA)", "hit_at_5": "Hit@5",
+                    },
+                )
+        st.subheader(f"Thử nghiệm trực tiếp — Gợi ý {v_b['Tag']} thiếu cho 1 {v_b['entity']} bất kỳ (3-hop RA)")
+        q_opts = repos_b.sort_values("score", ascending=False).head(300)
+        q_label_map = dict(zip(q_opts["question_id"].astype(str), q_opts["title"].astype(str)))
+        picked_qid = st.selectbox(
+            f"Chọn {v_b['entity']} để gợi ý thêm {v_b['tag']}",
+            list(q_label_map.keys()),
+            format_func=lambda qid: f"#{qid} — {q_label_map[qid][:95]}",
+            key="bip_auto_tag_q",
+        )
+        if picked_qid:
+            cur_tags = sorted(edges_b.loc[edges_b["question_id"].astype(str) == str(picked_qid), "tag"].astype(str).unique().tolist())
+            st.caption(f"Tag hiện có ({len(cur_tags)}): " + ", ".join(f"`{t}`" for t in cur_tags))
+            rec_tags = recommend_tags_live(edges_b, picked_qid, top_k=5)
+            if not rec_tags.empty:
+                st.dataframe(
+                    rec_tags, hide_index=True, use_container_width=True,
+                    column_config={
+                        "tag": f"{v_b['Tag']} gợi ý",
+                        "ra_3hop_score": st.column_config.NumberColumn("Điểm 3-hop RA", format="%.5f"),
+                        "tag_questions": f"Độ phổ biến (Số {v_b['entity']})",
+                    },
+                )
     st.stop()
 
 st.title("Phân tích mạng Tag Stack Overflow")
@@ -1041,7 +1303,7 @@ with tabs[3]:
                      "url": st.column_config.LinkColumn("Liên kết", display_text="Mở ↗", width="small"),
                  })
 
-    gnn_bundle = load_attr_bimodgnn(base, source)
+    gnn_bundle = load_attr_bimodgnn(base, source) if source == "huggingface_api" else None
     if gnn_bundle is not None:
         st.divider()
         st.subheader("Phát hiện Đồng cộng đồng 2 phía — Attr-BiModGNN v2 (Model ↔ Tag)")
